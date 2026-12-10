@@ -59,21 +59,26 @@ server=ThreadingHTTPServer(("127.0.0.1",0),MediaHandler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 import atexit
 atexit.register(server.server_close)
+# Use an independent SSH-based HTTPS tunnel, without exposing anything except the MP4.
 log=tempfile.TemporaryFile()
-tunnel=subprocess.Popen(["cloudflared","tunnel","--no-autoupdate","--protocol","http2","--url",f"http://127.0.0.1:{server.server_port}"],stdout=log,stderr=log)
+tunnel=subprocess.Popen(["ssh","-T","-p","443","-o","StrictHostKeyChecking=accept-new","-o","UserKnownHostsFile=/tmp/pinggy_known_hosts","-o","ConnectTimeout=20","-o","ServerAliveInterval=15","-o","ExitOnForwardFailure=yes","-R",f"0:127.0.0.1:{server.server_port}","free.pinggy.io"],stdin=subprocess.DEVNULL,stdout=log,stderr=log)
 atexit.register(tunnel.terminate)
 url=None
 for _ in range(45):
-    time.sleep(2);log.seek(0);m=re.search(rb"https://[a-z0-9-]+\.trycloudflare\.com",log.read())
-    if m:
-        candidate=m[0].decode()+route
+    time.sleep(2)
+    # pread avoids changing the subprocess's shared log write offset.
+    raw=os.pread(log.fileno(),65536,0)
+    matches=re.findall(rb"https://[a-zA-Z0-9.-]+\.pinggy-free\.link",raw)
+    for m in matches:
+        candidate=m.decode()+route
         try:
-            with requests.get(candidate,headers={"Range":"bytes=0-15"},stream=True,timeout=10) as test:
-                if test.status_code==206 and test.headers.get("Content-Type","").startswith("video/mp4") and len(test.content)==16:
+            with requests.get(candidate,headers={"Range":"bytes=0-15","User-Agent":"facebookexternalhit/1.1"},stream=True,timeout=8) as test:
+                print("Hosting probe HTTP",test.status_code,"type",test.headers.get("Content-Type",""))
+                if test.status_code==206 and test.headers.get("Content-Type","").startswith("video/mp4") and test.content==p.open("rb").read(16):
                     url=candidate;break
         except requests.RequestException:pass
-    if tunnel.poll() is not None:break
-if not url:raise SystemExit("Temporary media hosting unavailable; no publish attempted.")
+    if url or tunnel.poll() is not None:break
+if not url:raise SystemExit(f"SSH media hosting unavailable; tunnel exit={tunnel.poll()}, discovered URLs={len(matches)}. No publish attempted.")
 print("Public video URL verified by range request.")
 cid=call("POST",ig+"/media",json={"media_type":"REELS","video_url":url,"caption":caption,"share_to_feed":True})["id"]
 for _ in range(60):
