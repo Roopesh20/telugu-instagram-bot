@@ -5,7 +5,6 @@ on:
     paths:
       - '.github/workflows/human-reel.yml'
       - 'english_mystery.py'
-      - 'publish.py'
 permissions:
   contents: read
 concurrency:
@@ -31,6 +30,10 @@ jobs:
             output/reel.mp4
             output/subtitles.srt
             output/sources.json
+      - name: Install temporary media tunnel
+        run: |
+          curl --fail --location --retry 2 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          sudo install -m 755 /tmp/cloudflared /usr/local/bin/cloudflared
       - name: Publish
         env:
           INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
