@@ -24,9 +24,11 @@ from urllib.parse import urlsplit
 uri=session.get("uri") or "https://rupload.facebook.com/ig-api-upload/v27.0/"+cid
 u=urlsplit(uri)
 if u.scheme!="https" or u.netloc!="rupload.facebook.com": raise SystemExit("Unexpected Meta upload host")
-p=Path("output/reel.mp4")
-with p.open("rb") as f:
-    r=requests.post(uri,headers={"Authorization":"OAuth "+token,"offset":"0","file_size":str(p.stat().st_size),"Content-Type":"application/octet-stream","Content-Length":str(p.stat().st_size)},data=f,timeout=180,allow_redirects=False)
+import subprocess
+p=Path("output/instagram-ready.mp4")
+subprocess.run(["ffmpeg","-v","error","-y","-i","output/reel.mp4","-map","0:v:0","-map","0:a:0","-vf","scale=1080:1920,setsar=1,fps=30","-c:v","libx264","-profile:v","high","-level:v","4.1","-pix_fmt","yuv420p","-b:v","3500k","-maxrate","5000k","-bufsize","10000k","-g","60","-bf","0","-c:a","aac","-b:a","128k","-ar","48000","-ac","2","-movflags","+faststart",str(p)],check=True)
+print("Normalized MP4 bytes:",p.stat().st_size)
+r=requests.post(uri,headers={"Authorization":"OAuth "+token,"offset":"0","file_size":str(p.stat().st_size),"Content-Type":"application/octet-stream"},data=p.read_bytes(),timeout=180,allow_redirects=False)
 if not r.ok:
     # Report diagnostic codes, never raw response bodies or credentials.
     try:
