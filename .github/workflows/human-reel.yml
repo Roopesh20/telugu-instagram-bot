@@ -1,10 +1,10 @@
-name: Human Telugu Reel quality-controlled production
+name: English mystery Part 1
 on:
   workflow_dispatch:
   push:
     paths:
       - '.github/workflows/human-reel.yml'
-      - 'reel-plan.json'
+      - 'english_mystery.py'
 permissions:
   contents: read
 concurrency:
@@ -13,21 +13,24 @@ concurrency:
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Install tools
+      - name: Install production tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y ffmpeg fonts-noto-core
-          python -m pip install requests pillow
-      - name: Validate and render approved real-media plan
-        run: python real_reel.py
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          python -m pip install requests pillow faster-whisper
+      - name: Render English mystery with original human voice
+        run: python english_mystery.py
       - uses: actions/upload-artifact@v4
         with:
-          name: real-telugu-reel
-          path: output/reel.mp4
-      - name: Publish approved Reel
+          name: english-mystery-part-1
+          path: |
+            output/reel.mp4
+            output/subtitles.srt
+            output/sources.json
+      - name: Publish
         env:
           INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
         run: python publish.py
