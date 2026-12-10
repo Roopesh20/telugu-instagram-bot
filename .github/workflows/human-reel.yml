@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/human-reel.yml'
       - 'english_mystery.py'
+      - 'publish.py'
 permissions:
   contents: read
 concurrency:
