@@ -75,4 +75,17 @@ async def main():
     duration=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",str(OUT/"reel.mp4")]))
     if not 0<duration<=120: raise SystemExit("Duration check failed")
     print(f"Preview duration: {duration:.1f}s. No publishing.")
-asyncio.run(main())
+if __name__ == "__main__":
+    import os
+    from datetime import datetime, timezone
+    # Finite original topic queue. Stop rather than recycling content.
+    topics=[scenes,
+    [("చంద్రుడిపై అడుగులు","చంద్రుడిపై మన అడుగుజాడలు ఎందుకు ఎక్కువ కాలం ఉంటాయో తెలుసా?","night"),("గాలి లేదు","చంద్రుడిపై భూమిలాంటి వాతావరణం లేదు. గాలి వీచి అడుగుజాడలను చెరిపేయదు.","scatter"),("వర్షం లేదు","వర్షం కూడా ఉండదు. అందువల్ల నేలపై గుర్తులు చాలా కాలం నిలుస్తాయి.","night"),("శాశ్వతం కాదు","చిన్న ఉల్కల తాకిడితో కాలక్రమేణా అవి మారవచ్చు.","scatter")],
+    [("ఇంద్రధనుస్సు ఎలా వస్తుంది?","వాన పడిన తర్వాత ఆకాశంలో రంగుల వంతెన ఎలా ఏర్పడుతుంది?","sky"),("నీటి బిందువులు","సూర్యకాంతి నీటి బిందువుల్లోకి ప్రవేశించినప్పుడు వంగుతుంది.","sun"),("రంగుల విభజన","వేర్వేరు రంగులు వేర్వేరు కోణాల్లో వంగడం వల్ల రంగులు విడిపోతాయి.","sun"),("అందమైన దృశ్యం","సూర్యుడు మన వెనుక, వాన మన ముందు ఉన్నప్పుడు ఇంద్రధనుస్సు కనిపించవచ్చు.","sky")],
+    [("నక్షత్రాలు ఎందుకు మెరుస్తాయి?","రాత్రి నక్షత్రాలు మిణుకుమిణుకుమంటూ కనిపిస్తాయి. కారణం ఏంటో తెలుసా?","night"),("వాతావరణం","భూమి వాతావరణంలో గాలి ఉష్ణోగ్రతలు మారుతూ ఉంటాయి.","scatter"),("కాంతి మార్గం","దూరపు నక్షత్రాల కాంతి ఈ గాలి పొరల గుండా వస్తూ కొద్దిగా దిశ మారుతుంది.","blue"),("అంతరిక్షంలో","అంతరిక్షం నుంచి చూస్తే ఈ వాతావరణ ప్రభావం ఉండదు.","night")]]
+    slot=int(os.environ.get("TOPIC_INDEX","0"))
+    if not 0<=slot<len(topics): raise SystemExit("Fresh topic queue exhausted; no repeated upload.")
+    scenes=topics[slot]
+    (OUT/"caption.txt").write_text(scenes[0][0]+" #తెలుగు #విజ్ఞానం #TeluguReels",encoding="utf-8")
+    asyncio.run(main())
+
