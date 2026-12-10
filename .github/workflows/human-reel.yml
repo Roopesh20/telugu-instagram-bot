@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - '.github/workflows/human-reel.yml'
+      - 'publish.py'
 permissions:
   contents: read
 concurrency:
