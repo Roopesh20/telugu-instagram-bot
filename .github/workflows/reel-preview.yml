@@ -1,0 +1,23 @@
+name: Telugu Reel preview
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install preview dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg fonts-noto-core
+          python -m pip install edge-tts pillow
+      - name: Render original Telugu educational preview
+        run: python preview.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: telugu-reel-preview
+          path: output/reel.mp4
+          retention-days: 1
