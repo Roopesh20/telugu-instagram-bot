@@ -1,6 +1,10 @@
 name: Telugu Reel preview
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/reel-preview.yml'
+      - 'preview.py'
 permissions:
   contents: read
 jobs:
