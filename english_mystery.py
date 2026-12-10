@@ -16,7 +16,12 @@ download(info["url"],out/"source.ogg")
 run("ffmpeg","-v","error","-y","-i",str(out/"source.ogg"),"-t","115","-ac","1","-ar","16000",str(out/"sample.wav"))
 from faster_whisper import WhisperModel
 model=WhisperModel("small.en",device="cpu",compute_type="int8",cpu_threads=4)
-segments,_=model.transcribe(str(out/"sample.wav"),language="en",word_timestamps=True,vad_filter=True)
+import wave
+import numpy as np
+with wave.open(str(out/"sample.wav"),"rb") as wav:
+    assert wav.getframerate()==16000 and wav.getnchannels()==1 and wav.getsampwidth()==2
+    samples=np.frombuffer(wav.readframes(wav.getnframes()),dtype="<i2").astype(np.float32)/32768.0
+segments,_=model.transcribe(samples,language="en",word_timestamps=True,vad_filter=True)
 segments=list(segments)
 # Select a coherent opening, end on a complete sentence near 60–90 seconds.
 start=next((x.start for x in segments if "very seldom" in x.text.lower()),None)
