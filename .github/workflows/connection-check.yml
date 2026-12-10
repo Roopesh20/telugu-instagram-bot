@@ -1,0 +1,38 @@
+name: Instagram connection check
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/connection-check.yml'
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+    steps:
+      - name: Read-only token validation
+        shell: python
+        run: |
+          import os, json, urllib.request, urllib.error
+          token = os.environ.get("INSTAGRAM_ACCESS_TOKEN", "").strip()
+          if not token:
+              raise SystemExit("Missing INSTAGRAM_ACCESS_TOKEN repository secret.")
+          for host in ("graph.facebook.com", "graph.instagram.com"):
+              request = urllib.request.Request(
+                  f"https://{host}/me?fields=id",
+                  headers={"Authorization": "Bearer " + token}
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      data = json.load(response)
+                  if data.get("id"):
+                      print(f"Read-only token check passed on {host}. No content published.")
+                      break
+              except urllib.error.HTTPError as e:
+                  print(f"{host}: HTTP {e.code}")
+              except Exception as e:
+                  print(f"{host}: {type(e).__name__}")
+          else:
+              raise SystemExit("Token validation unsuccessful; check token type and permissions.")
