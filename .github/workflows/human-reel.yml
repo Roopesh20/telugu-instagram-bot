@@ -1,10 +1,10 @@
-name: Human Telugu narration Reel
+name: Human Telugu Reel quality-controlled production
 on:
   workflow_dispatch:
   push:
     paths:
       - '.github/workflows/human-reel.yml'
-      - 'publish.py'
+      - 'reel-plan.json'
 permissions:
   contents: read
 concurrency:
@@ -13,25 +13,21 @@ concurrency:
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Download original human recording
-        run: |
-          mkdir -p output
-          curl --fail --location --retry 2 --max-time 90 'https://www.archive.org/download/visha_vahini_1512_librivox/visha_vahini_01_somaraju_128kb.mp3' -o output/source.mp3
-      - name: Render literary excerpt
+      - name: Install tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y ffmpeg fonts-noto-core
-          python -m pip install pillow requests
-          python human_reel.py
+          python -m pip install requests pillow
+      - name: Validate and render approved real-media plan
+        run: python real_reel.py
       - uses: actions/upload-artifact@v4
         with:
-          name: human-telugu-reel
+          name: real-telugu-reel
           path: output/reel.mp4
-          retention-days: 2
-      - name: Publish
+      - name: Publish approved Reel
         env:
           INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
         run: python publish.py
