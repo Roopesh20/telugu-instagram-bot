@@ -6,3 +6,6 @@ Format: 30–120 seconds, strong opening hook, escalating intrigue, satisfying e
 Budget: no paid services without explicit approval. Do not publish until narration, rights, factual accuracy and media timing are checked. Existing quality gates remain in force.
 
 First planned production: The Yellow Wallpaper, Charlotte Perkins Gilman, human narration by Justine Young (LibriVox). Source: https://commons.wikimedia.org/wiki/File:Yellow_wallpaper_gilman_jy.ogg . Use a coherent excerpt, accurately timed captions, 24 distinct shots per 60 seconds, and identify the story as fiction. Verify footage and music permissions before publishing.
+
+## Serialized mysteries
+Use multi-part stories when the source supports them, typically 2–4 episodes, longer only when justified. Each 60–120 second episode has a distinct hook, coherent passage, natural sentence-boundary ending, and accurate part number. Preserve genuine human narration and continuity across parts. Use 2–3 second distinct relevant visual shots, synchronized captions and licensed suspense music. Schedule parts in sequence, avoid spoilers and misleading cliffhangers, and do not publish later parts before earlier parts are confirmed published. Fiction and factual cases must be clearly distinguished. Do not bypass asset and rights checks.
