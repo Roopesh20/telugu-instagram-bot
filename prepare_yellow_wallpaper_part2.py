@@ -108,37 +108,54 @@ for i in range(0,len(words),6):
 run("ffmpeg","-v","error","-y","-ss",str(start),"-i",str(out/"source.ogg"),"-t",str(duration),"-af","highpass=f=75,loudnorm=I=-16:TP=-2:LRA=12,afade=t=in:d=0.1",str(out/"voice.wav"))
 # Use actual public-domain historical photographs, not generated pictures.
 queries={
-"person":["Victorian woman portrait photograph","Victorian man portrait photograph"],
-"location":["Victorian country house photograph","Victorian garden photograph"],
-"interior":["Victorian bedroom photograph","Victorian interior photograph"],
-"clue":["antique handwritten letter photograph","Victorian journal photograph","antique key photograph"],
-"shadow":["Victorian window photograph","Victorian staircase photograph","Victorian doorway photograph"],
-"object":["Victorian wallpaper photograph","Victorian chair photograph","Victorian bed photograph"]
+"person":["Victorian woman portrait photograph","Victorian man portrait photograph","nineteenth century cabinet card portrait"],
+"location":["Victorian country house photograph","Victorian garden photograph","historic house exterior HABS"],
+"interior":["historic house interior HABS","parlor interior photograph","bedroom interior photograph"],
+"clue":["antique key museum","handwritten letter manuscript photograph"],
+"shadow":["historic house staircase HABS","interior doorway HABS","window interior HABS"],
+"object":["Victorian chairs and sofas LCCN","historic furniture photograph","antique chair museum"]
+}
+# Named public-domain/CC0 photographs and photographed objects reviewed from their Commons source pages.
+# Their current licenses are still checked against the live API before any download.
+curated={
+"interior":["Victorian Style Room early 1900s.jpg","The Victorian Bedroom at Dalgarven.JPG","Roseland Cottage (Bowen Cottage) - interior view.jpg","House interior LCCN2016824564.jpg","Unidentified parlor interior.jpg","Interior of a room at Sagamore Hill, Theodore Roosevelt's country home LCCN2013651076.jpg","Interior view of a bedroom, circa 1900 ATLIB 309728.png","Alice Longfellow's Study in Longfellow House, 1871 (85c8e29e-2611-4ce9-b901-5ade8b226570).jpg","Parlor interior with mission-style decor and fireplace.jpg"],
+"clue":["Photo of a key.jpg","Detail of a key.jpg","Key MET sf06-176-86.jpg","Key MET sf06-176-83s1.jpg","Key MET sf87-11-92.jpg","Key (CH 18165095).jpg","HandschriftJohnAdams.jpg","HandwritingOfOneJohnJay(NotTheFamousOne).jpg"],
+"shadow":["Villard staircase interior.jpg","OliverWightHouseHABSinterior.jpg","William Poole House DOOR IN SO. WALL OF S. W. BED ROOM, SECOND FLOOR.jpg","INTERIOR VIEW OF THE SECOND FLOOR STAIR HALL. NOTE THE TONGUE-AND-GROOVE WOOD FLOORING AND THE WINDOW ABOVE THE STAIR LANDING. VIEW FACING SOUTH. - Hickam Field, Officers' Housing Type HABS HI-164-S-6.tif"],
+"object":["Victorian chairs and sofas LCCN2017645052.jpg","Victorian chairs and sofas LCCN2017645055.jpg","Victorian chairs and sofas LCCN2017645053.jpg","Victorian chairs and sofas LCCN2017645056.jpg","Chair (England), ca. 1844 (CH 18458645).jpg","Chair LACMA M.2009.115 (1 of 5).jpg","Klismos style chair, V&A London 01.jpg"]
 }
 need=math.ceil(duration/2.7); assets=[]; seen=set()
 old=json.loads((prior/"sources.json").read_text())
 old_titles={a.get("title") for a in old}
-# Fetch only as many search pages as the selected shots require.
-def candidates(terms):
+def eligible(page, reviewed=False):
+    info=page.get("imageinfo",[{}])[0]; meta=info.get("extmetadata",{})
+    lic=meta.get("LicenseShortName",{}).get("value","")
+    title=page.get("title","")
+    if lic not in ("Public domain","CC0","PDM") or title in old_titles or not info.get("thumburl"):return None
+    desc=html.unescape(re.sub("<[^>]+>"," ",title+" "+meta.get("ImageDescription",{}).get("value",""))).lower()
+    if not reviewed and not re.search(r"photo|photograph|negative|albumen|gelatin|daguerreotype|cabinet card|stereograph|\\bhabs\\b|lccn",desc):return None
+    if re.search(r"ai.generated|digital illustration|painting by|engraving by|drawing by",desc):return None
+    return page,info,lic
+def candidates(category,terms):
+    titles=curated.get(category,[])
+    if titles:
+        result=commons({"action":"query","titles":"|".join("File:"+t for t in titles),"prop":"imageinfo","iiprop":"url|extmetadata","iiurlwidth":1280})
+        for page in result.get("query",{}).get("pages",{}).values():
+            item=eligible(page,reviewed=True)
+            if item:yield item
     for q in terms:
         result=commons({"action":"query","generator":"search","gsrsearch":q+" filetype:bitmap","gsrnamespace":6,"gsrlimit":30,"prop":"imageinfo","iiprop":"url|extmetadata","iiurlwidth":1280})
         for page in result.get("query",{}).get("pages",{}).values():
-            info=page.get("imageinfo",[{}])[0]; meta=info.get("extmetadata",{})
-            lic=meta.get("LicenseShortName",{}).get("value","")
-            title=page.get("title","")
-            if lic not in ("Public domain","CC0","PDM") or title in old_titles or not info.get("thumburl"):continue
-            desc=html.unescape(re.sub("<[^>]+>"," ",title+" "+meta.get("ImageDescription",{}).get("value",""))).lower()
-            if not re.search(r"photo|photograph|negative|albumen|gelatin|daguerreotype|cabinet card|stereograph",desc):continue
-            if re.search(r"ai.generated|digital illustration|painting by|engraving by|drawing by",desc):continue
-            yield page,info,lic
-pools={category:iter(candidates(terms)) for category,terms in queries.items()}
+            item=eligible(page)
+            if item:yield item
+pools={category:iter(candidates(category,terms)) for category,terms in queries.items()}
 hashes=set()
 categories=list(queries)
-for i in range(need):
-    category=categories[i%len(categories)]
+counts=defaultdict(int)
+exhausted=set()
+def take(category):
     for page,info,lic in pools[category]:
         if page["pageid"] in seen:continue
-        p=out/f"photo{i}.jpg"
+        p=out/f"photo{len(assets)}.jpg"
         try:
             download(info["thumburl"],p)
             with Image.open(p) as im:
@@ -147,9 +164,23 @@ for i in range(need):
             digest=hashlib.sha256(p.read_bytes()).hexdigest()
             if digest in hashes:continue
             hashes.add(digest);seen.add(page["pageid"])
-            assets.append((p,page["title"],info.get("descriptionurl",""),lic,category,digest));break
+            assets.append((p,page["title"],info.get("descriptionurl",""),lic,category,digest))
+            counts[category]+=1
+            return True
         except (requests.RequestException,OSError):continue
-    else:raise SystemExit("Insufficient eligible distinct photographs in category "+category)
+    exhausted.add(category)
+    return False
+# Require every visual type twice; distribute remaining shots without a rigid per-type quota.
+for _ in range(2):
+    for category in categories:
+        if not take(category):raise SystemExit("Missing required distinct photographs in category "+category)
+while len(assets)<need:
+    progress=False
+    for category in categories:
+        if len(assets)>=need:break
+        if category not in exhausted and take(category):progress=True
+    if not progress:raise SystemExit("Not enough distinct rights-cleared photographs")
+print("Selected shot categories:",dict(counts),flush=True)
 if len(assets)!=need:raise SystemExit("Incomplete shot list")
 # Original non-melodic suspense sound bed, not another performer's music.
 run("ffmpeg","-v","error","-y","-f","lavfi","-i","aevalsrc=0.025*sin(2*PI*55*t)*(0.65+0.35*sin(2*PI*0.15*t))+0.012*sin(2*PI*82.41*t):s=48000","-t",str(duration),str(out/"bed.wav"))
