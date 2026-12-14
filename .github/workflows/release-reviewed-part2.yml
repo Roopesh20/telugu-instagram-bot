@@ -1,0 +1,72 @@
+name: Release reviewed Yellow Wallpaper Part 2
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Successful corrected preparation run ID; must match reviewed release record"
+        required: true
+        type: string
+      release_slot:
+        description: "Authorized IST slot YYYY-MM-DD HH:MM (08:00, 15:00 or 21:00)"
+        required: true
+        type: string
+      zero_overage_verified:
+        description: "Verify remaining included minutes and enforced zero overage before release"
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: instagram-publish
+  cancel-in-progress: false
+jobs:
+  release:
+    if: ${{ inputs.zero_overage_verified == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify review record before downloading asset
+        env:
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          RELEASE_SLOT: ${{ inputs.release_slot }}
+        run: |
+          python - <<'PY'
+          import json, os, datetime
+          from zoneinfo import ZoneInfo
+          from pathlib import Path
+          f=Path("releases/yellow-wallpaper-part2-reviewed.json")
+          if not f.exists():
+              raise SystemExit("No reviewed release record; publication disabled")
+          r=json.loads(f.read_text())
+          if r.get("reviewed") is not True or str(r.get("run_id"))!=os.environ["SOURCE_RUN_ID"]:
+              raise SystemExit("Unreviewed artifact")
+          slot=datetime.datetime.strptime(os.environ["RELEASE_SLOT"],"%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo("Asia/Kolkata"))
+          if slot.strftime("%H:%M") not in ("08:00","15:00","21:00") or not 0<=(slot-datetime.datetime.now(ZoneInfo("Asia/Kolkata"))).total_seconds()<=300:
+              raise SystemExit("Start within five minutes before the authorized dated slot; no late uploads")
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: yellow-wallpaper-part-2-review
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+          path: output
+      - name: Check dependencies
+        run: |
+          command -v ffprobe
+          python -c "import requests"
+      - name: Publish exact reviewed artifact using existing Instagram credential
+        env:
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          RELEASE_SLOT: ${{ inputs.release_slot }}
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+        run: python publish_reviewed_part2.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-receipt
+          path: output/release-receipt.json
+          if-no-files-found: ignore
+          retention-days: 30
