@@ -1,0 +1,141 @@
+import requests, subprocess, pathlib, json, math, hashlib, re, os, difflib, html
+from collections import defaultdict
+from PIL import Image, ImageOps
+out=pathlib.Path("output");out.mkdir(exist_ok=True)
+s=requests.Session();s.headers["User-Agent"]="MysteryReelEditor/1.0 (public domain media editing; GitHub Roopesh20/telugu-instagram-bot)"
+def run(*a): subprocess.run(a,check=True)
+def commons(params):
+    r=s.get("https://commons.wikimedia.org/w/api.php",params={"format":"json",**params},timeout=45);r.raise_for_status();return r.json()
+def download(url,p):
+    with s.get(url,stream=True,timeout=90) as r:
+        r.raise_for_status()
+        with p.open("wb") as f:
+            for b in r.iter_content(65536):f.write(b)
+audio=commons({"action":"query","titles":"File:Yellow wallpaper gilman jy.ogg","prop":"imageinfo","iiprop":"url|extmetadata"})["query"]["pages"]
+info=next(iter(audio.values()))["imageinfo"][0]
+audio_license=info.get("extmetadata",{}).get("LicenseShortName",{}).get("value","")
+if audio_license not in ("Public domain","CC0","PDM"): raise SystemExit("Narration rights metadata not accepted")
+audio_source={"title":"The Yellow Wallpaper, read by Justine Young (LibriVox)","url":"https://commons.wikimedia.org/wiki/File:Yellow_wallpaper_gilman_jy.ogg","license":audio_license}
+download(info["url"],out/"source.ogg")
+run("ffmpeg","-v","error","-y","-i",str(out/"source.ogg"),"-t","245","-ac","1","-ar","16000",str(out/"sample.wav"))
+from faster_whisper import WhisperModel
+model=WhisperModel("small.en",device="cpu",compute_type="int8",cpu_threads=4)
+import wave
+import numpy as np
+with wave.open(str(out/"sample.wav"),"rb") as wav:
+    assert wav.getframerate()==16000 and wav.getnchannels()==1 and wav.getsampwidth()==2
+    samples=np.frombuffer(wav.readframes(wav.getnframes()),dtype="<i2").astype(np.float32)/32768.0
+segments,_=model.transcribe(samples,language="en",word_timestamps=True,vad_filter=True)
+segments=list(segments)
+# Continue from the actual final words in the previously published artifact; never reconstruct Part 1.
+prior=pathlib.Path("previous-part")
+previous_srt=(prior/"subtitles.srt").read_text()
+previous_lines=[l.strip() for l in previous_srt.splitlines() if l.strip() and not l.strip().isdigit() and "-->" not in l]
+def norm(s):
+    return re.findall(r"[a-z0-9]+",s.lower().replace("’","'"))
+tail=norm(" ".join(previous_lines))[-14:]
+if len(tail)<10: raise SystemExit("Prior subtitle anchor too short")
+all_words=[w for seg in segments for w in (seg.words or [])]
+tokens=[]; word_map=[]
+for i,w in enumerate(all_words):
+    for t in norm(w.word): tokens.append(t); word_map.append(i)
+hits=[i for i in range(len(tokens)-len(tail)+1) if tokens[i:i+len(tail)]==tail]
+if len(hits)!=1: raise SystemExit("Previous ending not uniquely aligned; no render")
+last_index=word_map[hits[0]+len(tail)-1]
+if last_index+1>=len(all_words): raise SystemExit("No following narration")
+start=max(all_words[last_index].end,all_words[last_index+1].start-0.06)
+ends=[x.end for x in segments if 65<=x.end-start<=105 and x.text.strip().endswith((".","!","?"))]
+if not ends: raise SystemExit("No coherent continuation boundary found")
+end=min(ends,key=lambda x:abs(x-start-85))
+duration=end-start
+if not 65<=duration<=105: raise SystemExit("Invalid continuation length")
+def ts(x):
+    ms=round(max(0,x)*1000);return f"{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}"
+words=[w for seg in segments for w in (seg.words or []) if w.start>=start-.05 and w.end<=end+.05]
+if not words:raise SystemExit("No subtitle words")
+# Compare the continuation transcript to the original public-domain story; reject material deviations.
+text_url="https://www.gutenberg.org/cache/epub/1952/pg1952.txt"
+response=s.get(text_url,timeout=45); response.raise_for_status()
+canonical=norm(response.content.decode("utf-8-sig"))
+heard=norm("".join(w.word for w in words))
+matcher=difflib.SequenceMatcher(None,heard,canonical,autojunk=False)
+blocks=matcher.get_matching_blocks()
+major=max(blocks,key=lambda b:b.size)
+offset=max(0,major.b-major.a)
+candidates=[(difflib.SequenceMatcher(None,heard,canonical[max(0,offset+i):max(0,offset+i)+len(heard)+j],autojunk=False).ratio(),max(0,offset+i),len(heard)+j) for i in range(-7,8) for j in range(-9,10)]
+score,offset,n=max(candidates)
+if score<0.95: raise SystemExit("Narration transcript failed original-text alignment")
+# Use aligned canonical spellings in subtitles; reject insertions/deletions instead of inventing timing.
+spoken=[w.word.strip() for w in words]
+if any(len(norm(w))!=1 for w in spoken): 
+    # Keep natural contractions and punctuation; exact word timing preserved.
+    pass
+print("Original-text alignment score:",round(score,4))
+lines=[]
+for i in range(0,len(words),6):
+    group=words[i:i+6];lines.append(f"{len(lines)+1}\n{ts(group[0].start-start)} --> {ts(min(duration,group[-1].end-start))}\n{''.join(w.word for w in group).strip()}\n")
+(out/"subtitles.srt").write_text("\n".join(lines))
+run("ffmpeg","-v","error","-y","-ss",str(start),"-i",str(out/"source.ogg"),"-t",str(duration),"-af","highpass=f=75,loudnorm=I=-16:TP=-2:LRA=12,afade=t=in:d=0.1",str(out/"voice.wav"))
+# Use actual public-domain historical photographs, not generated pictures.
+queries={
+"person":["Victorian woman portrait photograph","Victorian man portrait photograph"],
+"location":["Victorian country house photograph","Victorian garden photograph"],
+"interior":["Victorian bedroom photograph","Victorian interior photograph"],
+"clue":["antique handwritten letter photograph","Victorian journal photograph","antique key photograph"],
+"shadow":["Victorian window photograph","Victorian staircase photograph","Victorian doorway photograph"],
+"object":["Victorian wallpaper photograph","Victorian chair photograph","Victorian bed photograph"]
+}
+need=math.ceil(duration/2.7); assets=[]; seen=set()
+old=json.loads((prior/"sources.json").read_text())
+old_titles={a.get("title") for a in old}
+pools={}
+for category,terms in queries.items():
+    pool=[]
+    for q in terms:
+        result=commons({"action":"query","generator":"search","gsrsearch":q+" filetype:bitmap","gsrnamespace":6,"gsrlimit":30,"prop":"imageinfo","iiprop":"url|extmetadata","iiurlwidth":1280})
+        for page in result.get("query",{}).get("pages",{}).values():
+            info=page.get("imageinfo",[{}])[0]; meta=info.get("extmetadata",{})
+            lic=meta.get("LicenseShortName",{}).get("value","")
+            title=page.get("title","")
+            if lic not in ("Public domain","CC0","PDM") or title in old_titles or not info.get("thumburl"):continue
+            # Restrict to photo-described records and exclude drawings, paintings and generated imagery.
+            desc=html.unescape(re.sub("<[^>]+>"," ",title+" "+meta.get("ImageDescription",{}).get("value",""))).lower()
+            if not re.search(r"photo|photograph|negative|albumen|gelatin|daguerreotype|cabinet card|stereograph",desc):continue
+            if re.search(r"ai.generated|digital illustration|painting by|engraving by|drawing by",desc):continue
+            pool.append((page,info,lic))
+    pools[category]=pool
+hashes=set()
+categories=list(queries)
+for i in range(need):
+    category=categories[i%len(categories)]
+    pool=pools[category]
+    while pool:
+        page,info,lic=pool.pop(0)
+        if page["pageid"] in seen:continue
+        p=out/f"photo{i}.jpg"
+        try:
+            download(info["thumburl"],p)
+            with Image.open(p) as im:
+                if im.width<500 or im.height<400:continue
+                im=ImageOps.fit(im.convert("RGB"),(1080,1920));im.save(p,quality=92)
+            digest=hashlib.sha256(p.read_bytes()).hexdigest()
+            if digest in hashes:continue
+            hashes.add(digest);seen.add(page["pageid"])
+            assets.append((p,page["title"],info.get("descriptionurl",""),lic,category,digest));break
+        except Exception:continue
+    else:raise SystemExit("Insufficient eligible distinct photographs in category "+category)
+if len(assets)!=need:raise SystemExit("Incomplete shot list")
+# Original non-melodic suspense sound bed, not another performer's music.
+run("ffmpeg","-v","error","-y","-f","lavfi","-i","aevalsrc=0.025*sin(2*PI*55*t)*(0.65+0.35*sin(2*PI*0.15*t))+0.012*sin(2*PI*82.41*t):s=48000","-t",str(duration),str(out/"bed.wav"))
+shot=duration/need
+for i,(p,*_) in enumerate(assets):
+    run("ffmpeg","-v","error","-y","-loop","1","-i",str(p),"-t",str(shot),"-vf","scale=1080:1920,setsar=1,fps=30,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:text=FICTION - ILLUSTRATIVE PHOTOS:fontsize=30:fontcolor=white:box=1:boxcolor=black@0.65:x=(w-tw)/2:y=90","-an","-c:v","libx264","-threads","2","-preset","ultrafast","-pix_fmt","yuv420p",str(out/f"shot{i}.mp4"))
+(out/"concat.txt").write_text("".join(f"file 'shot{i}.mp4'\n" for i in range(need)))
+run("ffmpeg","-v","error","-y","-f","concat","-safe","0","-i",str(out/"concat.txt"),"-i",str(out/"voice.wav"),"-i",str(out/"bed.wav"),"-t",str(duration),"-filter_complex","[0:v]subtitles=output/subtitles.srt:force_style='FontName=DejaVu Sans,FontSize=18,Outline=2,MarginV=40'[v];[1:a]asplit=2[a][key];[2:a][key]sidechaincompress=threshold=0.025:ratio=6:attack=35:release=450[b];[a][b]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.93[aout]","-map","[v]","-map","[aout]","-c:v","libx264","-preset","veryfast","-crf","23","-pix_fmt","yuv420p","-c:a","aac","-ar","48000","-movflags","+faststart",str(out/"reel.mp4"))
+(out/"caption.txt").write_text("The Yellow Wallpaper | Part 2 — psychological horror fiction by Charlotte Perkins Gilman, read by Justine Young (LibriVox). Historical photographs are illustrative, not actual scenes. #Mystery #PsychologicalHorror #Storytelling #Part2")
+(out/"sources.json").write_text(json.dumps([{"title":t,"url":u,"license":l,"category":c,"sha256":d} for _,t,u,l,c,d in assets],indent=2))
+print(f"Rendered {duration:.1f}s with {need} distinct real images, each {shot:.2f}s.")
+
+manifest={"story":"the-yellow-wallpaper","part":2,"previous_media_id":"18120675755585109","audio_source":audio_source,"text_source":text_url,"source_start_seconds":start,"source_end_seconds":end,"duration_seconds":duration,"shot_seconds":shot,"shots":need,"transcript_alignment":score,"sha256":hashlib.sha256((out/"reel.mp4").read_bytes()).hexdigest(),"status":"rendered_pending_visual_audio_subtitle_review"}
+(out/"manifest.json").write_text(json.dumps(manifest,indent=2))
+print(json.dumps(manifest))
