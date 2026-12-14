@@ -1,6 +1,6 @@
 import requests, subprocess, pathlib, json, math, hashlib, re, os, difflib, html, time, email.utils, datetime
 from collections import defaultdict
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageChops, ImageStat
 out=pathlib.Path("output");out.mkdir(exist_ok=True)
 s=requests.Session();s.headers["User-Agent"]="MysteryReelEditor/1.0 (public domain media editing; GitHub Roopesh20/telugu-instagram-bot)"
 def run(*a): subprocess.run(a,check=True)
@@ -104,7 +104,12 @@ print("Original-text alignment score:",round(score,4))
 lines=[]
 for i in range(0,len(words),6):
     group=words[i:i+6];lines.append(f"{len(lines)+1}\n{ts(group[0].start-start)} --> {ts(min(duration,group[-1].end-start))}\n{''.join(w.word for w in group).strip()}\n")
-(out/"subtitles.srt").write_text("\n".join(lines))
+# Correct transcription errors confirmed against the original story during review.
+subtitle_text="\n".join(lines)
+subtitle_text=subtitle_text.replace("to John when moonlit evening, but","to John one moonlight evening, but")
+subtitle_text=subtitle_text.replace("That spoils my ghostliness, I'm afraid,","That spoils my ghostliness, I am afraid,")
+subtitle_text=subtitle_text.replace("that my condition, if I had","that in my condition if I had")
+(out/"subtitles.srt").write_text(subtitle_text)
 run("ffmpeg","-v","error","-y","-ss",str(start),"-i",str(out/"source.ogg"),"-t",str(duration),"-af","highpass=f=75,loudnorm=I=-16:TP=-2:LRA=12,afade=t=in:d=0.1",str(out/"voice.wav"))
 # Use actual public-domain historical photographs, not generated pictures.
 queries={
@@ -131,6 +136,8 @@ def eligible(page, reviewed=False):
     lic=meta.get("LicenseShortName",{}).get("value","")
     title=page.get("title","")
     if lic not in ("Public domain","CC0","PDM") or title in old_titles or not info.get("thumburl"):return None
+    # Exclude repeated portrait/house variants and irrelevant imagery identified in review.
+    if re.search(r"woman wearing egret.feather hat|stevens house.*(?:1-2|1-1)|man serving head on a platter|burmese woman, by john mccosh",title,re.I):return None
     desc=html.unescape(re.sub("<[^>]+>"," ",title+" "+meta.get("ImageDescription",{}).get("value",""))).lower()
     if not reviewed and not re.search(r"photo|photograph|negative|albumen|gelatin|daguerreotype|cabinet card|stereograph|\\bhabs\\b|lccn",desc):return None
     if re.search(r"ai.generated|digital illustration|painting by|engraving by|drawing by",desc):return None
@@ -149,6 +156,7 @@ def candidates(category,terms):
             if item:yield item
 pools={category:iter(candidates(category,terms)) for category,terms in queries.items()}
 hashes=set()
+visual_signatures=[]
 categories=list(queries)
 counts=defaultdict(int)
 exhausted=set()
@@ -163,6 +171,10 @@ def take(category):
                 im=ImageOps.fit(im.convert("RGB"),(1080,1920));im.save(p,quality=92)
             digest=hashlib.sha256(p.read_bytes()).hexdigest()
             if digest in hashes:continue
+            with Image.open(p) as im:
+                signature=ImageOps.autocontrast(ImageOps.grayscale(im)).resize((16,16))
+            if any(ImageStat.Stat(ImageChops.difference(signature,other)).mean[0]<13 for other in visual_signatures):continue
+            visual_signatures.append(signature)
             hashes.add(digest);seen.add(page["pageid"])
             assets.append((p,page["title"],info.get("descriptionurl",""),lic,category,digest))
             counts[category]+=1
@@ -193,6 +205,6 @@ run("ffmpeg","-v","error","-y","-f","concat","-safe","0","-i",str(out/"concat.tx
 (out/"sources.json").write_text(json.dumps([{"title":t,"url":u,"license":l,"category":c,"sha256":d} for _,t,u,l,c,d in assets],indent=2))
 print(f"Rendered {duration:.1f}s with {need} distinct real images, each {shot:.2f}s.")
 
-manifest={"story":"the-yellow-wallpaper","part":2,"previous_media_id":"18120675755585109","audio_source":audio_source,"text_source":text_url,"source_start_seconds":start,"source_end_seconds":end,"duration_seconds":duration,"shot_seconds":shot,"shots":need,"transcript_alignment":score,"sha256":hashlib.sha256((out/"reel.mp4").read_bytes()).hexdigest(),"status":"rendered_pending_visual_audio_subtitle_review"}
+manifest={"story":"the-yellow-wallpaper","part":2,"previous_media_id":"18120675755585109","audio_source":audio_source,"text_source":text_url,"source_start_seconds":start,"source_end_seconds":end,"duration_seconds":duration,"shot_seconds":shot,"shots":need,"transcript_alignment":score,"sha256":hashlib.sha256((out/"reel.mp4").read_bytes()).hexdigest(),"revision":"visual-subtitle-review-fix-1","status":"rendered_pending_visual_audio_subtitle_review"}
 (out/"manifest.json").write_text(json.dumps(manifest,indent=2))
 print(json.dumps(manifest))
