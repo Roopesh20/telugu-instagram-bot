@@ -1,0 +1,78 @@
+name: Repair cached Part 2 (no external media downloads)
+on:
+  workflow_dispatch:
+    inputs:
+      zero_overage_verified:
+        description: "Confirm at least 5 included runner minutes and enforced zero overage"
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: instagram-publish
+  cancel-in-progress: false
+jobs:
+  repair:
+    if: ${{ inputs.zero_overage_verified == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: yellow-wallpaper-part-2-review
+          run-id: 49209641678
+          github-token: ${{ github.token }}
+          path: cached
+      - name: Re-edit saved human-narrated video without Wikimedia requests
+        run: |
+          python - <<'PY'
+          import hashlib,json,pathlib,subprocess
+          from PIL import Image,ImageOps,ImageDraw,ImageFont
+          src=pathlib.Path("cached")
+          out=pathlib.Path("output");out.mkdir()
+          work=pathlib.Path("work");work.mkdir()
+          def run(*args):subprocess.run(args,check=True)
+          def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          video=src/"reel.mp4"
+          m=json.loads((src/"manifest.json").read_text())
+          sources=json.loads((src/"sources.json").read_text())
+          assert sha(video)==m["sha256"]=="2cdbe0f41d387f73452b104f11249e4bac4b2683ebda1d343b2d0948f93d7b6b"
+          assert m["part"]==2 and len(sources)==32
+          assert m["audio_source"]["license"]=="Public domain"
+          assert all(s["license"] in ("Public domain","CC0","PDM") for s in sources)
+          keep=[i for i in range(32) if i not in (19,24,30)]
+          font="/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+          for n,i in enumerate(keep):
+              frame=work/"frame.png"
+              run("ffmpeg","-v","error","-y","-ss",str((i+.5)*m["shot_seconds"]),"-i",str(video),"-frames:v","1","-threads","1",str(frame))
+              with Image.open(frame) as im:
+                  pic=ImageOps.fit(im.convert("RGB").crop((0,145,1080,1105)),(1080,1200))
+                  canvas=Image.new("RGB",(1080,1920),(12,13,15));canvas.paste(pic,(0,180))
+                  d=ImageDraw.Draw(canvas)
+                  d.text((540,56),"THE YELLOW WALLPAPER  •  PART 2",font=ImageFont.truetype(font,40),anchor="mm",fill="#f5e7d0")
+                  d.text((540,120),"FICTION  |  ILLUSTRATIVE HISTORICAL IMAGES",font=ImageFont.truetype(font,25),anchor="mm",fill="#d1d1d1")
+                  d.line((70,1400,1010,1400),fill="#63594a",width=2)
+                  p=work/f"shot{n:02}.jpg";canvas.save(p,quality=92)
+                  sources[i]["recovered_frame_sha256"]=sha(p)
+          duration=84.3
+          (work/"images.txt").write_text("".join(f"file 'shot{i:02}.jpg'\nduration {duration/len(keep):.8f}\n" for i in range(len(keep)))+"file 'shot28.jpg'\n")
+          srt=(src/"subtitles.srt").read_text().replace("that my condition, if I had","that in my condition if I had").replace("box-ported paths","box-bordered paths").replace("to John when moonlit evening, but","to John one moonlight evening, but").replace("Anyway, the","Anyhow, the")
+          (out/"subtitles.srt").write_text(srt)
+          run("ffmpeg","-v","error","-y","-f","concat","-safe","0","-i",str(work/"images.txt"),"-i",str(video),"-vf","fps=30,scale=720:1280,subtitles=output/subtitles.srt:force_style='FontName=DejaVu Sans,FontSize=12,PrimaryColour=&H00FFFFFF,Outline=1,Alignment=2,MarginV=40,MarginL=20,MarginR=20'","-map","0:v","-map","1:a","-c:v","libx264","-threads","4","-preset","ultrafast","-crf","23","-pix_fmt","yuv420p","-c:a","copy","-t",str(duration),"-movflags","+faststart",str(out/"reel.mp4"))
+          (out/"sources.json").write_text(json.dumps([sources[i] for i in keep],indent=2))
+          (out/"caption.txt").write_text((src/"caption.txt").read_text())
+          m.update(shots=len(keep),shot_seconds=duration/len(keep),sha256=sha(out/"reel.mp4"),revision="visual-subtitle-review-fix-1",status="rendered_pending_final_review",parent_sha256=m["sha256"],removed_shots=[19,24,30])
+          (out/"manifest.json").write_text(json.dumps(m,indent=2))
+          p=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-of","json",str(out/"reel.mp4")]))
+          v=next(x for x in p["streams"] if x["codec_type"]=="video");a=next(x for x in p["streams"] if x["codec_type"]=="audio")
+          assert v["codec_name"]=="h264" and a["codec_name"]=="aac" and (v["width"],v["height"])==(720,1280)
+          assert abs(float(v["duration"])-duration)<.1 and abs(float(a["duration"])-duration)<.1
+          print(json.dumps(m))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yellow-wallpaper-part-2-review
+          path: output/
+          retention-days: 3
