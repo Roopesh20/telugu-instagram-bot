@@ -1,14 +1,44 @@
-import requests, subprocess, pathlib, json, math, hashlib, re, os, difflib, html
+import requests, subprocess, pathlib, json, math, hashlib, re, os, difflib, html, time, email.utils, datetime
 from collections import defaultdict
 from PIL import Image, ImageOps
 out=pathlib.Path("output");out.mkdir(exist_ok=True)
 s=requests.Session();s.headers["User-Agent"]="MysteryReelEditor/1.0 (public domain media editing; GitHub Roopesh20/telugu-instagram-bot)"
 def run(*a): subprocess.run(a,check=True)
+# Wikimedia requests are serialized and honor rate limits. No proxy or identity rotation.
+last_request=0.0
+def media_get(url, **kwargs):
+    global last_request
+    for attempt in range(5):
+        time.sleep(max(0, 2.0-(time.monotonic()-last_request)))
+        last_request=time.monotonic()
+        try:
+            response=s.get(url, **kwargs)
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt==4: raise
+            time.sleep(min(30, 3*2**attempt))
+            continue
+        if response.status_code not in (429,503):
+            response.raise_for_status()
+            return response
+        retry=response.headers.get("Retry-After","")
+        response.close()
+        try: wait=float(retry)
+        except ValueError:
+            try: wait=(email.utils.parsedate_to_datetime(retry)-datetime.datetime.now(datetime.timezone.utc)).total_seconds()
+            except (TypeError,ValueError,OverflowError): wait=10*2**attempt
+        wait=max(5,wait)
+        if attempt==4 or wait>120:
+            raise SystemExit("Wikimedia rate limit persists; stopped without bypassing the service or publishing.")
+        print("Wikimedia rate limit; honoring cooldown of",round(wait),"seconds",flush=True)
+        time.sleep(wait)
+    raise SystemExit("Media retrieval exhausted")
 def commons(params):
-    r=s.get("https://commons.wikimedia.org/w/api.php",params={"format":"json",**params},timeout=45);r.raise_for_status();return r.json()
+    with media_get("https://commons.wikimedia.org/w/api.php",params={"format":"json","maxlag":5,**params},timeout=45) as r:
+        data=r.json()
+    if "error" in data: raise SystemExit("Wikimedia API returned an error: "+str(data["error"].get("code","unknown")))
+    return data
 def download(url,p):
-    with s.get(url,stream=True,timeout=90) as r:
-        r.raise_for_status()
+    with media_get(url,stream=True,timeout=90) as r:
         with p.open("wb") as f:
             for b in r.iter_content(65536):f.write(b)
 audio=commons({"action":"query","titles":"File:Yellow wallpaper gilman jy.ogg","prop":"imageinfo","iiprop":"url|extmetadata"})["query"]["pages"]
@@ -88,9 +118,8 @@ queries={
 need=math.ceil(duration/2.7); assets=[]; seen=set()
 old=json.loads((prior/"sources.json").read_text())
 old_titles={a.get("title") for a in old}
-pools={}
-for category,terms in queries.items():
-    pool=[]
+# Fetch only as many search pages as the selected shots require.
+def candidates(terms):
     for q in terms:
         result=commons({"action":"query","generator":"search","gsrsearch":q+" filetype:bitmap","gsrnamespace":6,"gsrlimit":30,"prop":"imageinfo","iiprop":"url|extmetadata","iiurlwidth":1280})
         for page in result.get("query",{}).get("pages",{}).values():
@@ -98,19 +127,16 @@ for category,terms in queries.items():
             lic=meta.get("LicenseShortName",{}).get("value","")
             title=page.get("title","")
             if lic not in ("Public domain","CC0","PDM") or title in old_titles or not info.get("thumburl"):continue
-            # Restrict to photo-described records and exclude drawings, paintings and generated imagery.
             desc=html.unescape(re.sub("<[^>]+>"," ",title+" "+meta.get("ImageDescription",{}).get("value",""))).lower()
             if not re.search(r"photo|photograph|negative|albumen|gelatin|daguerreotype|cabinet card|stereograph",desc):continue
             if re.search(r"ai.generated|digital illustration|painting by|engraving by|drawing by",desc):continue
-            pool.append((page,info,lic))
-    pools[category]=pool
+            yield page,info,lic
+pools={category:iter(candidates(terms)) for category,terms in queries.items()}
 hashes=set()
 categories=list(queries)
 for i in range(need):
     category=categories[i%len(categories)]
-    pool=pools[category]
-    while pool:
-        page,info,lic=pool.pop(0)
+    for page,info,lic in pools[category]:
         if page["pageid"] in seen:continue
         p=out/f"photo{i}.jpg"
         try:
@@ -122,7 +148,7 @@ for i in range(need):
             if digest in hashes:continue
             hashes.add(digest);seen.add(page["pageid"])
             assets.append((p,page["title"],info.get("descriptionurl",""),lic,category,digest));break
-        except Exception:continue
+        except (requests.RequestException,OSError):continue
     else:raise SystemExit("Insufficient eligible distinct photographs in category "+category)
 if len(assets)!=need:raise SystemExit("Incomplete shot list")
 # Original non-melodic suspense sound bed, not another performer's music.
